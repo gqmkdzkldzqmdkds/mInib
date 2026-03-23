@@ -1,25 +1,19 @@
 /**
- * WPE Pro Web Edition - Main Engine (Professional Version)
- * Author: 333xmz333
- * Link: https://raw.githubusercontent.com/gqmkdzkldzqmdkds/mInib/refs/heads/main/main.js
+ * WPE Pro Web - Miniblox Edition
+ * Special Handling for Fast Connections
  */
-
 (function() {
     'use strict';
 
     window.WPE_CORE = {
         activeSocket: null,
-        isLogging: false,
-        filters: [], // { search: "", replace: "", active: true }
-
+        packetBuffer: [], // مخزن للباكتات التي تصل قبل ضغطة الزر
+        
         init() {
-            console.log("%c[WPE Core]: Engine Starting...", "color: #f1c40f; font-weight: bold;");
             this.hookWebSockets();
-            this.hookXHR();
-            this.setupUIBridge();
+            console.log("%c[WPE Pro]: Engine Ready & Hooked.", "color: #00ff00");
         },
 
-        // 1. اعتراض الـ WebSockets (الأهم للألعاب)
         hookWebSockets() {
             const self = this;
             const NativeWebSocket = window.WebSocket;
@@ -28,89 +22,43 @@
                 const socket = new NativeWebSocket(...args);
                 self.activeSocket = socket;
 
-                // اعتراض الاستقبال (RECV)
+                // اعتراض الاستقبال
                 socket.addEventListener('message', function(event) {
-                    if (window.WPE_UI && window.WPE_UI.isLogging) {
-                        let data = event.data;
-                        // تطبيق الفلاتر قبل العرض
-                        data = self.applyFilters(data);
-                        window.WPE_UI.logPacket('WS', data, 'RECV');
-                    }
+                    self.processPacket(event.data, 'RECV');
                 });
 
-                // اعتراض الإرسال (SENT)
+                // اعتراض الإرسال
                 const originalSend = socket.send;
                 socket.send = function(data) {
-                    let finalData = data;
-                    if (window.WPE_UI && window.WPE_UI.isLogging) {
-                        finalData = self.applyFilters(data);
-                        window.WPE_UI.logPacket('WS', finalData, 'SENT');
-                    }
-                    return originalSend.apply(this, [finalData]);
+                    self.processPacket(data, 'SENT');
+                    return originalSend.apply(this, arguments);
                 };
 
                 return socket;
             };
-            
-            // استرجاع الـ Prototype لضمان التوافق
             window.WebSocket.prototype = NativeWebSocket.prototype;
         },
 
-        // 2. اعتراض طلبات HTTP (XHR)
-        hookXHR() {
-            const self = this;
-            const open = XMLHttpRequest.prototype.open;
-            XMLHttpRequest.prototype.open = function(method, url) {
-                this.addEventListener('load', function() {
-                    if (window.WPE_UI && window.WPE_UI.isLogging) {
-                        window.WPE_UI.logPacket('XHR', this.responseText, 'RECV');
-                    }
-                });
-                return open.apply(this, arguments);
-            };
-        },
-
-        // 3. نظام الفلاتر (Search & Replace)
-        applyFilters(data) {
-            let processed = data;
-            if (typeof processed !== 'string') return processed;
-
-            this.filters.forEach(f => {
-                if (f.active && processed.includes(f.search)) {
-                    processed = processed.split(f.search).join(f.replace);
-                    console.log(`%c[WPE Filter]: Swapped ${f.search} -> ${f.replace}`, "color: #e67e22");
-                }
-            });
-            return processed;
-        },
-
-        // 4. دالة الحقن (تستدعيها الواجهة)
-        injectPacket(payload) {
-            if (this.activeSocket && this.activeSocket.readyState === 1) {
-                try {
-                    // محاولة تحويل النص إلى JSON إذا كان يبدو كـ JSON
-                    let dataToSend = payload;
-                    if (payload.startsWith('{') || payload.startsWith('[')) {
-                        dataToSend = payload; // نرسله كنص JSON
-                    }
-                    
-                    this.activeSocket.send(dataToSend);
-                    window.WPE_UI.logPacket('INJECT', dataToSend, 'INJECTED');
-                } catch (e) {
-                    console.error("Injection Failed:", e);
-                }
+        processPacket(data, dir) {
+            // إذا كان المستخدم ضغط Start، نعرض فوراً
+            if (window.WPE_UI && window.WPE_UI.isLogging) {
+                window.WPE_UI.logPacket('WS', data, dir);
             } else {
-                alert("Error: No active WebSocket connection found! Perform an action in-game first.");
+                // إذا لم يضغط بعد، نحتفظ بآخر 50 باكت في الذاكرة
+                this.packetBuffer.push({data, dir, time: new Date()});
+                if(this.packetBuffer.length > 50) this.packetBuffer.shift();
             }
         },
 
-        // 5. جسر التواصل مع الواجهة
-        setupUIBridge() {
-            // ربط دالة الحقن لتتمكن UI.js من رؤيتها
-            window.WPE_CORE.injectPacket = this.injectPacket.bind(this);
+        injectPacket(payload) {
+            if (this.activeSocket && this.activeSocket.readyState === 1) {
+                this.activeSocket.send(payload);
+                window.WPE_UI.logPacket('INJECT', payload, 'INJECTED');
+            } else {
+                alert("No active socket! Try moving in-game first.");
+            }
         }
     };
 
-    // تشغيل المحرك
     window.WPE_CORE.init();
 })();
