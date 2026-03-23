@@ -1,57 +1,104 @@
-// main.js - محرك اعتراض الباكتات وإعادة إرسالها
+/**
+ * WPE Pro Web Edition - Core Engine
+ * Author: 333xmz333
+ * Description: Advanced WebSocket/XHR Packet Interceptor & Injector
+ */
+
 (function() {
     'use strict';
 
-    let isLogging = false;
-    let activeSocket = null;
+    // حالة الأداة
+    const WPE_CORE = {
+        isLogging: false,
+        activeSocket: null,
+        interceptedPackets: [],
+        filters: [], // ميزة الفلاتر المتقدمة
+        
+        init() {
+            console.log("%c[WPE Pro]: Engine Initialized. Waiting for connections...", "color: #f1c40f; font-weight: bold;");
+            this.setupHooks();
+            this.bindUIEvents();
+        },
 
-    // تشغيل الواجهة
-    WPE_UI.createWindow();
+        // 1. اعتراض القنوات (Hooks)
+        setupHooks() {
+            const self = this;
 
-    // ربط الأزرار
-    document.getElementById('start-btn').onclick = () => { isLogging = true; alert("Logging Started"); };
-    document.getElementById('stop-btn').onclick = () => { isLogging = false; };
-    document.getElementById('clear-btn').onclick = () => { document.getElementById('packet-list').innerHTML = ''; };
+            // اعتراض WebSockets
+            const NativeWebSocket = window.WebSocket;
+            window.WebSocket = function(...args) {
+                const socket = new NativeWebSocket(...args);
+                self.activeSocket = socket;
 
-    // ميزة إرسال باكت يدوي (Packet Injector)
-    document.getElementById('send-btn').onclick = () => {
-        const rawData = document.getElementById('packet-input').value;
-        if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
-            try {
-                // محاولة إرسال البيانات سواء كانت نص أو JSON
-                activeSocket.send(rawData); 
-                WPE_UI.logPacket('WS', rawData, 'INJECTED');
-            } catch (e) {
-                console.error("Failed to send packet:", e);
-            }
-        } else {
-            alert("No active WebSocket connection found!");
+                // عند استقبال باكت من السيرفر
+                socket.addEventListener('message', (event) => {
+                    if (self.isLogging) {
+                        let data = event.data;
+                        // تطبيق الفلاتر قبل العرض (إذا وجدت)
+                        data = self.applyFilters(data, 'RECV');
+                        WPE_UI.logPacket('WS', data, 'RECV');
+                    }
+                });
+
+                // عند إرسال باكت من العميل
+                const originalSend = socket.send;
+                socket.send = function(data) {
+                    if (self.isLogging) {
+                        // تطبيق الفلاتر قبل الإرسال للسيرفر
+                        let modifiedData = self.applyFilters(data, 'SENT');
+                        WPE_UI.logPacket('WS', modifiedData, 'SENT');
+                        return originalSend.apply(this, [modifiedData]);
+                    }
+                    return originalSend.apply(this, arguments);
+                };
+
+                return socket;
+            };
+        },
+
+        // 2. تطبيق الفلاتر (مثل WPE Pro الأصلي)
+        applyFilters(data, direction) {
+            let processedData = data;
+            this.filters.forEach(filter => {
+                if (filter.active && direction === filter.direction) {
+                    if (typeof processedData === 'string' && processedData.includes(filter.search)) {
+                        processedData = processedData.replace(new RegExp(filter.search, 'g'), filter.replace);
+                        console.log(`%c[Filter Applied]: ${filter.search} -> ${filter.replace}`, "color: #e67e22");
+                    }
+                }
+            });
+            return processedData;
+        },
+
+        // 3. ربط أزرار الواجهة بالمحرك
+        bindUIEvents() {
+            window.addEventListener('load', () => {
+                const startBtn = document.getElementById('start-btn');
+                const stopBtn = document.getElementById('stop-btn');
+                const sendBtn = document.getElementById('send-btn');
+                const input = document.getElementById('packet-input');
+
+                if(startBtn) startBtn.onclick = () => { this.isLogging = true; };
+                if(stopBtn) stopBtn.onclick = () => { this.isLogging = false; };
+                
+                if(sendBtn) {
+                    sendBtn.onclick = () => {
+                        if (this.activeSocket && this.activeSocket.readyState === 1) {
+                            try {
+                                const payload = input.value;
+                                this.activeSocket.send(payload);
+                                WPE_UI.logPacket('WS', payload, 'INJECTED');
+                            } catch (e) {
+                                alert("Error sending packet: " + e.message);
+                            }
+                        } else {
+                            alert("No active connection found! Please refresh or perform an action in-game.");
+                        }
+                    };
+                }
+            });
         }
     };
 
-    // --- اعتراض الـ WebSocket ---
-    const NativeWebSocket = window.WebSocket;
-    window.WebSocket = function(...args) {
-        const socket = new NativeWebSocket(...args);
-        activeSocket = socket; // حفظ السوكيت النشط لإعادة الإرسال لاحقاً
-
-        // اعتراض الرسائل المستلمة من السيرفر
-        socket.addEventListener('message', (event) => {
-            if (isLogging) {
-                WPE_UI.logPacket('WS', event.data, 'RECV');
-            }
-        });
-
-        // اعتراض الرسائل المرسلة من العميل (المتصفح)
-        const originalSend = socket.send;
-        socket.send = function(data) {
-            if (isLogging) {
-                WPE_UI.logPacket('WS', data, 'SENT');
-            }
-            return originalSend.apply(this, arguments);
-        };
-
-        return socket;
-    };
-
+    WPE_CORE.init();
 })();
